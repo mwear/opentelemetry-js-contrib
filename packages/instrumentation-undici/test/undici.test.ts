@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import * as assert from 'assert';
+import * as diagch from 'diagnostics_channel';
 import { Writable } from 'stream';
 
 import {
@@ -14,6 +15,7 @@ import {
   trace,
 } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { ATTR_NETWORK_PROTOCOL_VERSION } from '@opentelemetry/semantic-conventions';
 import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
@@ -729,6 +731,34 @@ describe('UndiciInstrumentation `undici` tests', function () {
 
         done();
       });
+    });
+
+    it('should set network.protocol.version from the negotiated ALPN protocol', async function () {
+      // The mock server is plaintext, so this test simulates
+      // a socket that negotiated h2 over diagnostic channels.
+      const request: any = {
+        method: 'GET',
+        origin: `${protocol}://${hostname}:${mockServer.port}`,
+        path: '/',
+        headers: [],
+      };
+      const socket: any = {
+        remoteAddress: '127.0.0.1',
+        remotePort: mockServer.port,
+        alpnProtocol: 'h2',
+      };
+
+      diagch.channel('undici:request:create').publish({ request });
+      diagch.channel('undici:client:sendHeaders').publish({ request, socket });
+      diagch.channel('undici:request:headers').publish({
+        request,
+        response: { statusCode: 200, headers: [] },
+      });
+      diagch.channel('undici:request:trailers').publish({ request });
+
+      const span = memoryExporter.getFinishedSpans()[0];
+      assert.ok(span, 'a span is present');
+      assert.strictEqual(span.attributes[ATTR_NETWORK_PROTOCOL_VERSION], '2');
     });
 
     it('should capture errors while doing request', async function () {
